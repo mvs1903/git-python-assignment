@@ -41,17 +41,34 @@ def hash_object(data, obj_type="blob", write=False):
 
 def write_tree(path="."):
     entries = []
-    for entry in os.listdir(path):
+    for entry in sorted(os.listdir(path)):  # sort for deterministic order
         if entry == ".git":
             continue
         full_path = os.path.join(path, entry)
+
         if os.path.isfile(full_path):
             with open(full_path, "rb") as f:
                 data = f.read()
             sha1 = hash_object(data, "blob", write=True)
-            entries.append(f"100644 {entry}\0{bytes.fromhex(sha1)}")
-    tree_data = "".join(entries).encode()
-    return hash_object(tree_data, "tree", write=True)
+
+            # Mode: use "100644" for normal files
+            mode = b"100644"  
+            entry_data = mode + b" " + entry.encode() + b"\0" + bytes.fromhex(sha1)
+            entries.append(entry_data)
+
+        elif os.path.isdir(full_path):
+            # Recurse into subdir → write a tree
+            sha1 = write_tree(full_path)
+            mode = b"40000"
+            entry_data = mode + b" " + entry.encode() + b"\0" + bytes.fromhex(sha1)
+            entries.append(entry_data)
+
+    body = b"".join(entries)
+    header = f"tree {len(body)}\0".encode()
+    store = header + body
+
+    return hash_object(body, "tree", write=True)
+
 
 def main():
     args = sys.argv[1:]
