@@ -1,9 +1,8 @@
-
-
 import os
 import sys
 import hashlib
 import zlib
+import time
 
 GIT_DIR = ".git"
 
@@ -96,6 +95,32 @@ def ls_tree(name_only: bool, sha: str):
         else:
             print(f"{mode} {sha1}\t{filename}")
 
+def commit_tree(tree_sha, parent_sha=None, message=""):
+    """Implements git commit-tree"""
+    timestamp = int(time.time())
+    parent_line = f"parent {parent_sha}\n" if parent_sha else ""
+
+    # Ensure commit message ends with a trailing newline
+    commit_body = (
+        f"tree {tree_sha}\n"
+        f"{parent_line}"
+        f"author Muskaan Sharma mvs81349@gmail.com {timestamp} +0000\n"
+        f"committer Muskaan Sharma mvs81349@gmail.com {timestamp} +0000\n"
+        f"\n"
+        f"{message.rstrip()}\n"
+    )
+
+    commit_header = f"commit {len(commit_body)}\0".encode()
+    store = commit_header + commit_body.encode()
+
+    sha1 = hashlib.sha1(store).hexdigest()
+
+    obj_path = os.path.join(repo_path(), "objects", sha1[:2], sha1[2:])
+    os.makedirs(os.path.dirname(obj_path), exist_ok=True)
+    with open(obj_path, "wb") as f:
+        f.write(zlib.compress(store))
+
+    print(sha1)
 
 def main():
     if len(sys.argv) < 2:
@@ -104,11 +129,13 @@ def main():
 
     if command == "init":
         init()
+
     elif command == "hash-object":
         with open(sys.argv[3], "rb") as f:
             data = f.read()
         sha1 = hash_object(data, write=True)
         print(sha1)
+
     elif command == "cat-file":
         obj_type = sys.argv[2]
         sha1 = sys.argv[3]
@@ -116,6 +143,7 @@ def main():
         nul_index = obj.find(b"\0")
         body = obj[nul_index + 1:]
         sys.stdout.buffer.write(body)
+
     elif command == "write-tree":
         sha = write_tree(".")
         print(sha)
@@ -127,9 +155,30 @@ def main():
         else:
             sha1 = sys.argv[2]
             ls_tree(False, sha1)
+    
+    elif command == "commit-tree":
+        if "-m" not in sys.argv:
+            print("Usage: commit-tree <tree_sha> [-p <parent_sha>] -m <message>", file=sys.stderr)
+            sys.exit(1)
+
+        tree_sha = sys.argv[2]
+        parent_sha = None
+        if "-p" in sys.argv:
+            p_index = sys.argv.index("-p")
+            parent_sha = sys.argv[p_index + 1]
+
+        m_index = sys.argv.index("-m")
+        message = sys.argv[m_index + 1]
+
+        commit_tree(tree_sha, parent_sha, message)
+
+
     else:
         raise RuntimeError(f"Unknown command {command}")
 
 
+
+
 if __name__ == "__main__":
     main()
+
