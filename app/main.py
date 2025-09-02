@@ -1,131 +1,120 @@
 import os
 import sys
 import hashlib
+import zlib
 
-def get_git_dir():
-    git_dir = os.path.join(os.getcwd(), ".git")
-    if not os.path.isdir(git_dir):
-        raise RuntimeError("Not a git repository (no .git directory found)")
-    return git_dir
+GIT_DIR = ".git"
 
-def init():
-    git_dir = os.path.join(os.getcwd(), ".git")
-    if os.path.exists(git_dir):
-        print("Reinitialized existing Git repository in", git_dir)
+
+def init_repo():
+    """Initialize a new git repository structure."""
+    if os.path.exists(GIT_DIR):
+        print("Reinitialized existing Git repository in", os.path.abspath(GIT_DIR))
         return
 
-    os.makedirs(os.path.join(git_dir, "objects"), exist_ok=True)
-    os.makedirs(os.path.join(git_dir, "refs"), exist_ok=True)
+    os.makedirs(os.path.join(GIT_DIR, "objects"), exist_ok=True)
+    os.makedirs(os.path.join(GIT_DIR, "refs"), exist_ok=True)
 
-    with open(os.path.join(git_dir, "HEAD"), "w") as f:
+    head_file = os.path.join(GIT_DIR, "HEAD")
+    with open(head_file, "w") as f:
         f.write("ref: refs/heads/master\n")
 
-    print("Initialized empty Git repository in", git_dir)
+    print("Initialized empty Git repository in", os.path.abspath(GIT_DIR))
 
-def hash_object(data, obj_type="blob", write=False):
-    header = f"{obj_type} {len(data)}\0".encode()
+
+def hash_object(filepath):
+    """Store a blob object for the given file and return its SHA-1 hash."""
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"File '{filepath}' not found")
+
+    with open(filepath, "rb") as f:
+        data = f.read()
+
+    header = f"blob {len(data)}\0".encode()
     store = header + data
     sha1 = hashlib.sha1(store).hexdigest()
 
-    if write:
-        git_dir = get_git_dir()
-        obj_dir = os.path.join(git_dir, "objects", sha1[:2])
+    # store compressed object
+    obj_dir = os.path.join(GIT_DIR, "objects", sha1[:2])
+    obj_path = os.path.join(obj_dir, sha1[2:])
+    os.makedirs(obj_dir, exist_ok=True)
+
+    if not os.path.exists(obj_path):
+        with open(obj_path, "wb") as f:
+            f.write(zlib.compress(store))
+
+    print(sha1)
+
+
+def write_tree():
+    """Write a tree object for the current directory."""
+    entries = []
+
+    for fname in sorted(os.listdir(".")):
+        if fname == GIT_DIR:
+            continue
+
+        if os.path.isdir(fname):
+            # skip directories for now (can be extended later)
+            continue
+
+        # hash file as blob
+        with open(fname, "rb") as f:
+            data = f.read()
+
+        header = f"blob {len(data)}\0".encode()
+        store = header + data
+        sha1 = hashlib.sha1(store).hexdigest()
+
+        # save blob if not already saved
+        obj_dir = os.path.join(GIT_DIR, "objects", sha1[:2])
         obj_path = os.path.join(obj_dir, sha1[2:])
-        if not os.path.exists(obj_dir):
-            os.makedirs(obj_dir)
+        os.makedirs(obj_dir, exist_ok=True)
         if not os.path.exists(obj_path):
-            import zlib
             with open(obj_path, "wb") as f:
                 f.write(zlib.compress(store))
-    return sha1
 
-def write_tree(path="."):
-    entries = []
-    for entry in sorted(os.listdir(path)):  # sort for deterministic order
-        if entry == ".git":
-            continue
-        full_path = os.path.join(path, entry)
+        mode = "100644"  # regular file mode
+        entries.append(f"{mode} {fname}\0".encode() + bytes.fromhex(sha1))
 
-        if os.path.isfile(full_path):
-            with open(full_path, "rb") as f:
-                data = f.read()
-            sha1 = hash_object(data, "blob", write=True)
+    # build tree object
+    tree_data = b"".join(entries)
+    header = f"tree {len(tree_data)}\0".encode()
+    store = header + tree_data
+    sha1 = hashlib.sha1(store).hexdigest()
 
-            # Mode: use "100644" for normal files
-            mode = b"100644"  
-            entry_data = mode + b" " + entry.encode() + b"\0" + bytes.fromhex(sha1)
-            entries.append(entry_data)
+    # save tree object
+    obj_dir = os.path.join(GIT_DIR, "objects", sha1[:2])
+    obj_path = os.path.join(obj_dir, sha1[2:])
+    os.makedirs(obj_dir, exist_ok=True)
+    if not os.path.exists(obj_path):
+        with open(obj_path, "wb") as f:
+            f.write(zlib.compress(store))
 
-        elif os.path.isdir(full_path):
-            # Recurse into subdir → write a tree
-            sha1 = write_tree(full_path)
-            mode = b"40000"
-            entry_data = mode + b" " + entry.encode() + b"\0" + bytes.fromhex(sha1)
-            entries.append(entry_data)
-
-    body = b"".join(entries)
-    header = f"tree {len(body)}\0".encode()
-    store = header + body
-
-    return hash_object(body, "tree", write=True)
-
-def ls_tree(args):
-    import zlib
-
-    object_hash = args[0]
-    obj_path = f".git/objects/{object_hash[:2]}/{object_hash[2:]}"
-    with open(obj_path, "rb") as f:
-        compressed_data = f.read()
-
-    data = zlib.decompress(compressed_data)
-
-    # Git objects are stored as: "tree <size>\0<entries>"
-    _, content = data.split(b'\x00', 1)
-
-    # Each entry in a tree is: "<mode> <filename>\0<20-byte SHA1>"
-    i = 0
-    while i < len(content):
-        # Read mode until space
-        j = content.find(b' ', i)
-        mode = content[i:j].decode()
-        i = j + 1
-
-        # Read filename until \0
-        j = content.find(b'\x00', i)
-        filename = content[i:j].decode()
-        i = j + 1
-
-        # Read 20-byte SHA1 binary
-        sha_bin = content[i:i+20]
-        i += 20
-
-        # Convert binary sha to hex
-        sha1 = sha_bin.hex()
-
-        # For `--name-only`, just print filename
-        if "--name-only" in args:
-            print(filename)
-        else:
-            print(f"{mode} {sha1}\t{filename}")
+    print(sha1)
 
 
 def main():
     if len(sys.argv) < 2:
-        raise RuntimeError("No command provided")
+        print("Usage: main.py <command> [args...]")
+        sys.exit(1)
 
     command = sys.argv[1]
 
-    if command == "init":
-        init_repo()
-    elif command == "cat-file":
-        cat_file(sys.argv[2:])
-    elif command == "hash-object":
-        hash_object(sys.argv[2:])
-    elif command == "ls-tree":
-        ls_tree(sys.argv[2:])
-    else:
-        raise RuntimeError(f"Unknown command {command}")
-
+    try:
+        if command == "init":
+            init_repo()
+        elif command == "hash-object":
+            if len(sys.argv) < 3:
+                raise ValueError("hash-object requires a filename argument")
+            hash_object(sys.argv[2])
+        elif command == "write-tree":
+            write_tree()
+        else:
+            raise RuntimeError(f"Unknown command {command}")
+    except Exception as e:
+        print(f"Error: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
