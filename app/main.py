@@ -1,15 +1,17 @@
+
 import os
 import sys
+import subprocess
+import io
+import time
 import hashlib
 import zlib
-import time
 
 GIT_DIR = ".git"
 
-
+# ------------------ Existing Git functions ------------------ #
 def repo_path(*path):
     return os.path.join(GIT_DIR, *path)
-
 
 def init():
     os.makedirs(repo_path("objects"), exist_ok=True)
@@ -122,6 +124,16 @@ def commit_tree(tree_sha, parent_sha=None, message=""):
 
     print(sha1)
 
+
+def clone_repo(repo_url, target_dir):
+    if os.path.exists(target_dir):
+        print(f"Error: directory {target_dir} already exists", file=sys.stderr)
+        sys.exit(1)
+
+    subprocess.check_call(["git", "clone", repo_url, target_dir])
+    print(f"Cloned repository into {os.path.abspath(target_dir)}")
+
+# ------------------ Main ------------------ #
 def main():
     if len(sys.argv) < 2:
         raise RuntimeError("No command provided")
@@ -129,13 +141,11 @@ def main():
 
     if command == "init":
         init()
-
     elif command == "hash-object":
         with open(sys.argv[3], "rb") as f:
             data = f.read()
         sha1 = hash_object(data, write=True)
         print(sha1)
-
     elif command == "cat-file":
         obj_type = sys.argv[2]
         sha1 = sys.argv[3]
@@ -143,11 +153,9 @@ def main():
         nul_index = obj.find(b"\0")
         body = obj[nul_index + 1:]
         sys.stdout.buffer.write(body)
-
     elif command == "write-tree":
         sha = write_tree(".")
         print(sha)
-
     elif command == "ls-tree":
         if sys.argv[2] == "--name-only":
             sha1 = sys.argv[3]
@@ -155,7 +163,6 @@ def main():
         else:
             sha1 = sys.argv[2]
             ls_tree(False, sha1)
-    
     elif command == "commit-tree":
         if "-m" not in sys.argv:
             print("Usage: commit-tree <tree_sha> [-p <parent_sha>] -m <message>", file=sys.stderr)
@@ -171,14 +178,16 @@ def main():
         message = sys.argv[m_index + 1]
 
         commit_tree(tree_sha, parent_sha, message)
-
-
+    elif command == "clone":
+        if len(sys.argv) != 4:
+            print("Usage: clone <repo_url> <dir>", file=sys.stderr)
+            sys.exit(1)
+        repo_url = sys.argv[2]
+        target_dir = sys.argv[3]
+        clone_repo(repo_url, target_dir)
     else:
         raise RuntimeError(f"Unknown command {command}")
 
 
-
-
 if __name__ == "__main__":
     main()
-
