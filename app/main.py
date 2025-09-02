@@ -69,31 +69,64 @@ def write_tree(path="."):
 
     return hash_object(body, "tree", write=True)
 
+def ls_tree(args):
+    import zlib
+
+    object_hash = args[0]
+    obj_path = f".git/objects/{object_hash[:2]}/{object_hash[2:]}"
+    with open(obj_path, "rb") as f:
+        compressed_data = f.read()
+
+    data = zlib.decompress(compressed_data)
+
+    # Git objects are stored as: "tree <size>\0<entries>"
+    _, content = data.split(b'\x00', 1)
+
+    # Each entry in a tree is: "<mode> <filename>\0<20-byte SHA1>"
+    i = 0
+    while i < len(content):
+        # Read mode until space
+        j = content.find(b' ', i)
+        mode = content[i:j].decode()
+        i = j + 1
+
+        # Read filename until \0
+        j = content.find(b'\x00', i)
+        filename = content[i:j].decode()
+        i = j + 1
+
+        # Read 20-byte SHA1 binary
+        sha_bin = content[i:i+20]
+        i += 20
+
+        # Convert binary sha to hex
+        sha1 = sha_bin.hex()
+
+        # For `--name-only`, just print filename
+        if "--name-only" in args:
+            print(filename)
+        else:
+            print(f"{mode} {sha1}\t{filename}")
+
 
 def main():
-    args = sys.argv[1:]
-    if not args:
-        print("Usage: your_program <command>")
-        sys.exit(1)
+    if len(sys.argv) < 2:
+        raise RuntimeError("No command provided")
 
-    command = args[0]
+    command = sys.argv[1]
 
     if command == "init":
-        init()
+        init_repo()
+    elif command == "cat-file":
+        cat_file(sys.argv[2:])
     elif command == "hash-object":
-        if len(args) < 2:
-            print("Usage: your_program hash-object <file>")
-            sys.exit(1)
-        filename = args[1]
-        with open(filename, "rb") as f:
-            data = f.read()
-        sha1 = hash_object(data, "blob", write=True)
-        print(sha1)
-    elif command == "write-tree":
-        sha1 = write_tree(".")
-        print(sha1)
+        hash_object(sys.argv[2:])
+    elif command == "ls-tree":
+        ls_tree(sys.argv[2:])
     else:
         raise RuntimeError(f"Unknown command {command}")
+
+
 
 if __name__ == "__main__":
     main()
