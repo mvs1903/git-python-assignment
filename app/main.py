@@ -19,10 +19,29 @@ def main():
             f.write("ref: refs/heads/main\n")
         print("Initialized git directory")
 
+    import sys
+import os
+import zlib
+import hashlib
+
+
+def main():
+    # Debug logs
+    print("Logs from your program will appear here!", file=sys.stderr)
+
+    command = sys.argv[1]
+
+    if command == "init":
+        os.mkdir(".git")
+        os.mkdir(".git/objects")
+        os.mkdir(".git/refs")
+        with open(".git/HEAD", "w") as f:
+            f.write("ref: refs/heads/main\n")
+        print("Initialized git directory")
+
     elif command == "cat-file" and len(sys.argv) >= 4 and sys.argv[2] == "-p":
         object_hash = sys.argv[3]
 
-        # Validate SHA-1 hash length (40 chars expected)
         if len(object_hash) != 40:
             print("Error: Invalid object hash", file=sys.stderr)
             sys.exit(1)
@@ -43,15 +62,48 @@ def main():
             sys.exit(1)
 
         try:
-            # Data format: "blob <size>\0<content>"
             null_index = data.index(b"\x00")
             content = data[null_index + 1:]
-            # Print raw blob content, no extra newline
             sys.stdout.write(content.decode(errors="replace"))
         except Exception as e:
             print(f"Error: Corrupt blob object ({e})", file=sys.stderr)
             sys.exit(1)
 
+    elif command == "hash-object" and len(sys.argv) >= 4 and sys.argv[2] == "-w":
+        filename = sys.argv[3]
+
+        if not os.path.exists(filename):
+            print(f"Error: File {filename} not found", file=sys.stderr)
+            sys.exit(1)
+
+        try:
+            with open(filename, "rb") as f:
+                content = f.read()
+        except Exception as e:
+            print(f"Error: Could not read file {filename} ({e})", file=sys.stderr)
+            sys.exit(1)
+
+        # Build blob data: "blob <size>\0<content>"
+        header = f"blob {len(content)}\0".encode()
+        store_data = header + content
+
+        # Compute SHA-1
+        sha1 = hashlib.sha1(store_data).hexdigest()
+
+        # Write compressed object into .git/objects/
+        obj_dir = os.path.join(".git", "objects", sha1[:2])
+        obj_file = os.path.join(obj_dir, sha1[2:])
+
+        if not os.path.exists(obj_dir):
+            os.makedirs(obj_dir)
+
+        if not os.path.exists(obj_file):
+            compressed = zlib.compress(store_data)
+            with open(obj_file, "wb") as f:
+                f.write(compressed)
+
+        # Print the SHA-1 hash
+        sys.stdout.write(sha1)
     
     else:
         raise RuntimeError(f"Unknown command #{command}")
